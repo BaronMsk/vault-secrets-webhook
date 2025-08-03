@@ -120,6 +120,7 @@ func addMirror(container *corev1.Container) []string {
 		return nil
 	}
 	images = append(images, mirrorReplace)
+	logger.Info(fmt.Sprintf("adding mirror: %s", images))
 
 	return images
 }
@@ -202,53 +203,71 @@ func getImageConfig(ctx context.Context, client kubernetes.Interface, container 
 		options = append(options, remote.WithTransport(tr))
 	}
 
-	for _, image := range container.Image {
-		ref, err := name.ParseReference(image)
+	for _, i := range container.Image {
+		ref, err := name.ParseReference(i)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to parse image reference")
 		}
 
 		descriptor, err := remote.Get(ref, options...)
 		if err != nil {
-			return nil, errors.Wrap(err, "cannot fetch image descriptor")
+			logger.Error("cannot fetch image descriptor")
+			continue
+			//return nil, errors.Wrap(err, "cannot fetch image descriptor")
 		}
 
 		var image v1.Image
 		if descriptor.MediaType.IsIndex() {
 			index, err := descriptor.ImageIndex()
 			if err != nil {
-				return nil, errors.Wrap(err, "cannot get image index")
+				logger.Error("cannot fetch image index")
+				continue
+				//return nil, errors.Wrap(err, "cannot get image index")
 			}
 
 			manifest, err := index.IndexManifest()
 			if err != nil {
-				return nil, errors.Wrap(err, "cannot get index manifest")
+				logger.Error("cannot fetch image manifest")
+				continue
+				//return nil, errors.Wrap(err, "cannot get index manifest")
 			}
 
 			if len(manifest.Manifests) == 0 {
-				return nil, errors.New("no manifests found in the image index")
+				logger.Error("no manifests found in the image index")
+				continue
+				//return nil, errors.New("no manifests found in the image index")
 			}
 
 			// Get the first available image
 			image, err = index.Image(manifest.Manifests[0].Digest)
 			if err != nil {
-				return nil, errors.Wrap(err, "cannot get image from manifest")
+				logger.Error("cannot get image from manifest")
+				continue
+				//return nil, errors.Wrap(err, "cannot get image from manifest")
 			}
 		} else {
 			image, err = descriptor.Image()
 			if err != nil {
-				return nil, errors.Wrap(err, "cannot convert image descriptor to v1.Image")
+				logger.Error("cannot convert image descriptor to v1.Image")
+				continue
+				//return nil, errors.Wrap(err, "cannot convert image descriptor to v1.Image")
 			}
 		}
 
 		configFile, err := image.ConfigFile()
 		if err != nil {
-			return nil, errors.Wrap(err, "cannot extract config file of image")
+			logger.Error("cannot extract config file of image")
+			continue
+			//return nil, errors.Wrap(err, "cannot extract config file of image")
 		}
 
-		return &configFile.Config, nil
+		if configFile != nil {
+			logger.Info(fmt.Sprintf("found image config for %s", configFile.Config))
+			return &configFile.Config, nil
+		}
+
 	}
-	return nil, nil
+	return nil, errors.Wrapf(err, "failed to find image config for %s", container.Image)
 }
 
 // containerInfo keeps information retrieved from POD based container definition
