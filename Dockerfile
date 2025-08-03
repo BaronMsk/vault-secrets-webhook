@@ -4,7 +4,11 @@ FROM --platform=$BUILDPLATFORM golang:1.24.3-alpine3.20@sha256:9f98e9893fbc798c7
 
 COPY --from=xx / /
 
-RUN apk add --update --no-cache ca-certificates make git curl clang lld
+RUN rm /etc/apk/repositories && \
+    apk add --no-cache \
+    -X https://artifactory.at.ivi.ru:443/artifactory/alpine-generic-remote/alpine/v3.18/main \
+    -X https://artifactory.at.ivi.ru:443/artifactory/alpine-generic-remote/alpine/v3.18/community \
+    ca-certificates make git curl clang lld
 
 ARG TARGETPLATFORM
 
@@ -28,7 +32,11 @@ RUN xx-verify /usr/local/bin/vault-secrets-webhook
 
 FROM alpine:3.22.1@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1
 
-RUN apk add --update --no-cache ca-certificates tzdata libcap
+RUN rm /etc/apk/repositories && \
+    apk add --no-cache \
+    -X https://artifactory.at.ivi.ru:443/artifactory/alpine-generic-remote/alpine/v3.18/main \
+    -X https://artifactory.at.ivi.ru:443/artifactory/alpine-generic-remote/alpine/v3.18/community \
+    ca-certificates tzdata libcap
 
 COPY --from=builder /usr/local/bin/vault-secrets-webhook /usr/local/bin/vault-secrets-webhook
 

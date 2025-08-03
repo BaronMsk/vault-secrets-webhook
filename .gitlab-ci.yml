@@ -1,0 +1,21 @@
+variables:
+  DOCKER_HOST: tcp://docker:2375/
+  DOCKER_DRIVER: overlay2
+
+stages:
+- linter
+- build-image
+
+build-image:job:
+  tags:
+  - docker
+  stage: build-image
+  services:
+  - name: docker:18.09-dind
+    command: ["--registry-mirror=https://docker-mirror-virt.artifactory.at.ivi.ru", "--insecure-registry=docker-mirror-virt.artifactory.at.ivi.ru"]
+  image: docker:18.09
+  script:
+    - docker login --username=gitlab-ci-token --password=${CI_JOB_TOKEN} ${CI_REGISTRY}
+    - docker build --tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_REF_SLUG} .
+    - docker push ${CI_REGISTRY_IMAGE}:${CI_COMMIT_REF_SLUG}
+
