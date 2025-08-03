@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 
 	"emperror.dev/errors"
@@ -110,6 +111,19 @@ func IsAllowedToCache(container *corev1.Container) bool {
 	return reference.Identifier() != "latest"
 }
 
+func addMirror(container *corev1.Container) []string {
+	mirror := "harbor.svc.infra.ivi.ru/gitlab-registry-remote"
+	images := []string{container.Image}
+	re := regexp.MustCompile(`^([A-Za-z0-9\-\.]+)`)
+	mirrorReplace := re.ReplaceAllString(container.Image, mirror)
+	if mirrorReplace == "" {
+		return nil
+	}
+	images = append(images, mirrorReplace)
+
+	return images
+}
+
 // GetImageConfig returns entrypoint and command of container
 func (r *Registry) GetImageConfig(
 	ctx context.Context,
@@ -131,7 +145,7 @@ func (r *Registry) GetImageConfig(
 	containerInfo := containerInfo{
 		Namespace:          namespace,
 		ServiceAccountName: podSpec.ServiceAccountName,
-		Image:              container.Image,
+		Image:              addMirror(container),
 	}
 	for _, imagePullSecret := range podSpec.ImagePullSecrets {
 		containerInfo.ImagePullSecrets = append(containerInfo.ImagePullSecrets, imagePullSecret.Name)
@@ -188,50 +202,53 @@ func getImageConfig(ctx context.Context, client kubernetes.Interface, container 
 		options = append(options, remote.WithTransport(tr))
 	}
 
-	ref, err := name.ParseReference(container.Image)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to parse image reference")
-	}
-
-	descriptor, err := remote.Get(ref, options...)
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot fetch image descriptor")
-	}
-
-	var image v1.Image
-	if descriptor.MediaType.IsIndex() {
-		index, err := descriptor.ImageIndex()
+	for _, image := range container.Image {
+		ref, err := name.ParseReference(image)
 		if err != nil {
-			return nil, errors.Wrap(err, "cannot get image index")
+			return nil, errors.Wrap(err, "failed to parse image reference")
 		}
 
-		manifest, err := index.IndexManifest()
+		descriptor, err := remote.Get(ref, options...)
 		if err != nil {
-			return nil, errors.Wrap(err, "cannot get index manifest")
+			return nil, errors.Wrap(err, "cannot fetch image descriptor")
 		}
 
-		if len(manifest.Manifests) == 0 {
-			return nil, errors.New("no manifests found in the image index")
+		var image v1.Image
+		if descriptor.MediaType.IsIndex() {
+			index, err := descriptor.ImageIndex()
+			if err != nil {
+				return nil, errors.Wrap(err, "cannot get image index")
+			}
+
+			manifest, err := index.IndexManifest()
+			if err != nil {
+				return nil, errors.Wrap(err, "cannot get index manifest")
+			}
+
+			if len(manifest.Manifests) == 0 {
+				return nil, errors.New("no manifests found in the image index")
+			}
+
+			// Get the first available image
+			image, err = index.Image(manifest.Manifests[0].Digest)
+			if err != nil {
+				return nil, errors.Wrap(err, "cannot get image from manifest")
+			}
+		} else {
+			image, err = descriptor.Image()
+			if err != nil {
+				return nil, errors.Wrap(err, "cannot convert image descriptor to v1.Image")
+			}
 		}
 
-		// Get the first available image
-		image, err = index.Image(manifest.Manifests[0].Digest)
+		configFile, err := image.ConfigFile()
 		if err != nil {
-			return nil, errors.Wrap(err, "cannot get image from manifest")
+			return nil, errors.Wrap(err, "cannot extract config file of image")
 		}
-	} else {
-		image, err = descriptor.Image()
-		if err != nil {
-			return nil, errors.Wrap(err, "cannot convert image descriptor to v1.Image")
-		}
+
+		return &configFile.Config, nil
 	}
-
-	configFile, err := image.ConfigFile()
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot extract config file of image")
-	}
-
-	return &configFile.Config, nil
+	return nil, nil
 }
 
 // containerInfo keeps information retrieved from POD based container definition
@@ -239,5 +256,5 @@ type containerInfo struct {
 	Namespace          string
 	ImagePullSecrets   []string
 	ServiceAccountName string
-	Image              string
+	Image              []string
 }
